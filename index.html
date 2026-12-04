@@ -1872,8 +1872,8 @@
         if (!yard) return;
         yard.innerHTML = '<div class="yard-floor"></div>';
 
-        var ALL = ['rZFnZJ9jGR8','IfYaUFWIzlg','g8tvgvXKEA8','iWtr96jxALU','Gb0MAEP_RfE','_QGrXS9tjNs','6k2RtxQQYy8','hyQth5k_43k','c_tPZP08MMw','o5bqEXbkxmA','qH8Hcp03kq0','jOW0cvbJ1zU'];
-        var LOCAL_THUMB = { 'rZFnZJ9jGR8':'thumb-rZFnZJ9jGR8.jpg', 'hyQth5k_43k':'thumb-hyQth5k_43k.jpg', 'c_tPZP08MMw':'thumb-c_tPZP08MMw.jpg' };
+        var ALL = ['rZFnZJ9jGR8','IfYaUFWIzlg','g8tvgvXKEA8','iWtr96jxALU','Gb0MAEP_RfE','_QGrXS9tjNs','6k2RtxQQYy8','hyQth5k_43k','c_tPZP08MMw','o5bqEXbkxmA','qH8Hcp03kq0','jOW0cvbJ1zU','bXFnbSjHB48'];
+        var LOCAL_THUMB = { 'rZFnZJ9jGR8':'thumb-rZFnZJ9jGR8.jpg', 'hyQth5k_43k':'thumb-hyQth5k_43k.jpg', 'c_tPZP08MMw':'thumb-c_tPZP08MMw.jpg', 'bXFnbSjHB48':'thumb-bXFnbSjHB48.jpg' };
         var SKIP = 'o5bqEXbkxmA';
         var FEATURED = 'IfYaUFWIzlg';
         var FEATURED_FACES = ['images/take02-maxres1.jpg','images/take02-maxresdefault.jpg','images/take02-maxres2.jpg','images/take02-maxres3.jpg'];
@@ -1931,19 +1931,42 @@
         function dropFromSky(st, delayPx) {
             st.x = Math.max(4, Math.min(W - st.size - 4, st.homeX));
             st.y = -st.size - 60 - (delayPx || 0);
-            st.vx = (jitter(st.idx, 6) - 0.5) * 80;
+            st.vx = (jitter(st.idx, 6) - 0.5) * Math.min(80, st.room * 0.8);
             st.vy = 0;
             st.vr = (jitter(st.idx, 8) - 0.5) * 50;
+            st.thrown = false;
             st.el.style.visibility = 'visible';
             st.falling = true;
             active.add(st);
             startLoop();
         }
 
-        var cubes = entries.map(function(entry, idx) {
-            var size = entry.featured
+        // Home spots: each row is spread across the yard by the discs' real widths (one row
+        // on desktop, two on a phone), so the wide featured disc does not land on its
+        // neighbour. Jitter and sideways drift only use the free room between discs; with
+        // none, a disc falls straight onto its spot.
+        var SIZES = entries.map(function(entry, idx) {
+            return entry.featured
                 ? (isMobile ? 104 : 150)
                 : (isMobile ? 60 : 90) + Math.round(jitter(idx, 1) * (isMobile ? 12 : 24));
+        });
+        var HOME = [], ROOM = [];
+        (isMobile ? [0, 1] : [-1]).forEach(function(row) {
+            var ids = [];
+            SIZES.forEach(function(s, i) { if (row < 0 || i % 2 === row) ids.push(i); });
+            var total = ids.reduce(function(sum, i) { return sum + SIZES[i]; }, 0);
+            var gap = (W - 8 - total) / Math.max(1, ids.length - 1);
+            var room = Math.max(0, gap);
+            var x = 4;
+            ids.forEach(function(i) {
+                HOME[i] = x + (jitter(i, 4) - 0.5) * Math.min(50, room * 0.6);
+                ROOM[i] = room;
+                x += SIZES[i] + gap;
+            });
+        });
+
+        var cubes = entries.map(function(entry, idx) {
+            var size = SIZES[idx];
             var thumb = LOCAL_THUMB[entry.id] || ('https://img.youtube.com/vi/' + entry.id + '/hqdefault.jpg');
             var img = entry.featured ? FEATURED_FACES[0] : thumb;
 
@@ -1960,14 +1983,13 @@
             wrap.innerHTML = html;
             yard.appendChild(wrap);
 
-            var n = entries.length;
-            var homeX = ((idx + 0.5) / n) * (W - size) + (jitter(idx, 4) - 0.5) * 50;
+            var homeX = HOME[idx];
             var st = {
-                el: wrap, id: entry.id, idx: idx, size: size, homeX: homeX,
+                el: wrap, id: entry.id, idx: idx, size: size, homeX: homeX, room: ROOM[idx],
                 x: homeX, y: -size, vx: 0, vy: 0,
                 rot: (jitter(idx, 7) - 0.5) * 14, vr: 0,
                 floorLift: isMobile ? (idx % 2) * (size + 10) : 0,
-                grabbed: false, falling: false, zooming: false,
+                grabbed: false, falling: false, zooming: false, thrown: false,
                 lastMoves: []
             };
 
@@ -1981,6 +2003,14 @@
 
                 W = yard.clientWidth; H = yard.clientHeight;
                 var floor = H - st.size - 6 - st.floorLift;
+
+                // raining in, the yard's sides hold a disc so none settles half off screen;
+                // a disc someone throws can still fly out and rain back down
+                if (!st.thrown) {
+                    var maxX = W - st.size - 4;
+                    if (st.x > maxX) { st.x = maxX; st.vx = -Math.abs(st.vx) * 0.5; }
+                    else if (st.x < 4) { st.x = 4; st.vx = Math.abs(st.vx) * 0.5; }
+                }
 
                 if (st.y >= floor) {
                     st.y = floor;
@@ -2053,6 +2083,7 @@
                     st.vx = (b.x - a.x) / dt;
                     st.vy = (b.y - a.y) / dt;
                     st.vr = st.vx * 0.06 + (Math.random() - 0.5) * 40;
+                    st.thrown = true;
                     st.falling = true;
                     startLoop();
                 });
